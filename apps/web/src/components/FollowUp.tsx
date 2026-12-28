@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PersonLink } from '../lib/person';
 import { isCoachName } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
+import { useHolidays } from '../lib/holidays';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 import { Modal, ModuleTabs } from './ui';
@@ -86,7 +87,8 @@ function DayGrid({ inds, emps, depts, onOpen }: { inds: Ind[]; emps: Emp[]; dept
   const [onlyWorking, setOnlyWorking] = useState(true);
   const [marks, setMarks] = useState<Mark[]>([]); const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState('');
   const wd = new Date(date + 'T12:00:00Z').getUTCDay();
-  const list = emps.filter(e => (!fDept || e.department_id === fDept) && (!onlyWorking || !e.work_days?.length || e.work_days.includes(wd)));
+  const { off: holiday } = useHolidays([...new Set(emps.map(e => e.company_id))], date, date);
+  const list = emps.filter(e => !holiday(e.company_id, date) && (!fDept || e.department_id === fDept) && (!onlyWorking || !e.work_days?.length || e.work_days.includes(wd)));
   const cols = useMemo(() => inds.filter(i => i.is_active && list.some(e => applies(i, e))), [inds, list]);
   const load = useCallback(async () => {
     if (!list.length) return setMarks([]);
@@ -121,6 +123,7 @@ function DayGrid({ inds, emps, depts, onOpen }: { inds: Ind[]; emps: Emp[]; dept
           <option value="">Todos</option>{depts.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
         <label className="flex items-center gap-1 pb-2 text-sm"><input type="checkbox" checked={onlyWorking} onChange={e => setOnlyWorking(e.target.checked)} />Sólo quien trabaja ese día</label>
       </div>
+      {[...new Set(emps.map(e => e.company_id))].map(co => holiday(co, date)).filter(Boolean).slice(0, 1).map(h => <p key="f" className="rounded-xl bg-slate-100 p-3 text-sm text-slate-700">🎉 <b>Día festivo: {h}.</b> No se califica a quien trabaja en esa sucursal ese día.</p>)}
       <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2 uppercase">Persona</th>

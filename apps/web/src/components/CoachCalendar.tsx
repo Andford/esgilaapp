@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PersonLink } from '../lib/person';
 import { inWarmup } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
+import { useHolidays } from '../lib/holidays';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 import { Modal, TimeSelect, ModuleTabs } from './ui';
@@ -130,7 +131,8 @@ function Calendar({ companyId }: { companyId: string }) {
 
   const wd = (iso: string) => new Date(iso + 'T12:00:00Z').getUTCDay();
   const slotsFor = (iso: string) => schedule[String(wd(iso))] ?? [];
-  const working = (iso: string) => coaches.filter(c => c.work_days.includes(wd(iso)));
+  const { off: holiday } = useHolidays([companyId], days[0], days[days.length - 1]);
+  const working = (iso: string) => holiday(companyId, iso) ? [] : coaches.filter(c => c.work_days.includes(wd(iso)));   // festivo: no hay clases ni calentamiento
   const name = (id: string | null | undefined) => coaches.find(c => c.id === id)?.full_name ?? '';
   const first = (id: string | null | undefined) => name(id).split(' ')[0];
   /** Quién dirige: el cambio del día si lo hay; si no, la rotación semanal. */
@@ -171,6 +173,7 @@ function Calendar({ companyId }: { companyId: string }) {
           return (
             <div key={iso} onClick={() => setDay(iso)} className={`min-h-[6rem] cursor-pointer rounded-lg border bg-white p-1.5 hover:border-brand ${isToday ? 'border-brand ring-1 ring-brand' : ''} ${w.length === 0 ? 'opacity-50' : ''}`}>
               <div className="flex justify-between"><b>{+iso.slice(8)}</b>{w.length > 0 && <span className="text-slate-400">{w.length}</span>}</div>
+              {holiday(companyId, iso) && <p className="mt-1 truncate rounded bg-slate-200 px-1 text-slate-700" title={holiday(companyId, iso)!}>🎉 {holiday(companyId, iso)}</p>}
               {w.length > 0 && slots.map((sl, k) => (
                 <div key={k} className="mt-1">
                   {multi && <p className="text-[10px] font-semibold text-slate-500">🔥 {slotLabel(sl)}</p>}
@@ -190,7 +193,7 @@ function Calendar({ companyId }: { companyId: string }) {
         })}
       </div>
       {canLead && <p className="text-xs text-slate-500">Lo que viene de la rotación se llena solo cada semana. Si cambias a alguien un día, se marca en ámbar; "Según rotación" lo regresa.</p>}
-      {day && <DayPanel iso={day} companyId={companyId} coaches={working(day)} leads={leadsOf(day)} multi={multiOf(day)} att={att} canAtt={canAtt}
+      {day && <DayPanel holiday={holiday(companyId, day)} iso={day} companyId={companyId} coaches={working(day)} leads={leadsOf(day)} multi={multiOf(day)} att={att} canAtt={canAtt}
         onClose={() => setDay(null)} onChanged={load} />}
       {rotOpen && <RotationEditor companyId={companyId} schedule={schedule} coaches={coaches} rotation={rotation} onClose={() => setRotOpen(false)} onChanged={load} />}
     </div>
@@ -228,8 +231,8 @@ function RotationEditor({ companyId, schedule, coaches, rotation, onClose, onCha
   );
 }
 
-function DayPanel({ iso, companyId, coaches, leads, multi, att, canAtt, onClose, onChanged }:
-  { iso: string; companyId: string; coaches: Emp[]; leads: Lead[]; multi: boolean; att: Record<string, { arrival: string | null; uniform: boolean | null }>;
+function DayPanel({ holiday, iso, companyId, coaches, leads, multi, att, canAtt, onClose, onChanged }:
+  { holiday?: string | null; iso: string; companyId: string; coaches: Emp[]; leads: Lead[]; multi: boolean; att: Record<string, { arrival: string | null; uniform: boolean | null }>;
     canAtt: boolean; onClose: () => void; onChanged: () => void }) {
   const isToday = iso === todayMx();
   const [draft, setDraft] = useState<Record<string, { arrival: string; uniform: boolean; absent: boolean }>>(() =>
@@ -246,7 +249,8 @@ function DayPanel({ iso, companyId, coaches, leads, multi, att, canAtt, onClose,
   const set = (id: string, p: Partial<{ arrival: string; uniform: boolean; absent: boolean }>) => setDraft(x => ({ ...x, [id]: { ...x[id], ...p } }));
   return (
     <Modal title={`${WD[new Date(iso + 'T12:00:00Z').getUTCDay()]} ${+iso.slice(8)} de ${MONTHS[+iso.slice(5, 7) - 1]}`} onClose={onClose}>
-      {coaches.length === 0 ? <p className="text-sm text-slate-500">Ningún coach trabaja este día según sus días laborables.</p> : (
+      {holiday ? <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">🎉 <b>Día festivo: {holiday}.</b> No hay clases ni calentamiento, así que no se registra asistencia ni uniforme.</p>
+        : coaches.length === 0 ? <p className="text-sm text-slate-500">Ningún coach trabaja este día según sus días laborables.</p> : (
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-slate-500"><tr><th className="py-1">Coach</th><th>Calentamiento</th>{canAtt && <><th>Llegada</th><th>Uniforme</th><th>No vino</th><th /></>}</tr></thead>
           <tbody>{coaches.map(c => {
@@ -569,7 +573,7 @@ function Events({ companyId }: { companyId: string }) {
           <label className="text-xs sm:col-span-2">Título<input autoFocus className={`${field} w-full`} value={form.title ?? ''} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
           <label className="text-xs">Tipo<select className={`${field} w-full`} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>
             {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
-          <span />
+          {form.kind === 'festivo' ? <p className="text-[11px] leading-tight text-slate-500">Ese día no habrá pase de lista, ni asistencia de coaches, calentamiento o indicadores, y no cuenta como falta. Para el checador y la nómina del personal regístralo además como «+ Día inhábil o vacaciones» (ahí eliges si se paga).</p> : <span />}
           <label className="text-xs">Fecha<input type="date" className={`${field} w-full`} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></label>
           <label className="text-xs">Hasta (si dura varios días)<input type="date" min={form.date} className={`${field} w-full`} value={form.end_date ?? ''} onChange={e => setForm({ ...form, end_date: e.target.value })} /></label>
           <label className="text-xs">Desde las<TimeSelect allowAny className={`${field} w-full`} value={form.start_time ?? ''} onChange={v => setForm({ ...form, start_time: v })} /></label>

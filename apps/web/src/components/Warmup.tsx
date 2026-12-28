@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PersonLink } from '../lib/person';
 import { inWarmup } from '../lib/warmup';
 import { supabase } from '../lib/supabase';
+import { useHolidays } from '../lib/holidays';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 
@@ -24,6 +25,7 @@ export default function Warmup() {
     return Array.from({ length: n }, (_, i) => { const iso = `${month}-${String(i + 1).padStart(2, '0')}`; return { iso, d: i + 1, w: new Date(iso + 'T12:00:00Z').getUTCDay() }; });
   }, [month]);
 
+  const { off: holiday } = useHolidays(companyId === 'all' ? [] : [companyId], days[0].iso, days[days.length - 1].iso);
   const load = useCallback(async () => {
     if (companyId === 'all') return;
     setMsg(null);
@@ -55,20 +57,20 @@ export default function Warmup() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm">
         <label className="text-xs">Mes<input type="month" className="block rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={month} onChange={e => e.target.value && setMonth(e.target.value)} /></label>
-        <p className="text-xs text-slate-500">✓ = trabajó activamente en el calentamiento (así viene por defecto). Desmarca los días que no: se descuentan 30 minutos de su tarifa. Solo quien participa en el calentamiento (se configura en la ficha del empleado), solo sus días de trabajo y hasta hoy.</p>
+        <p className="text-xs text-slate-500">✓ = trabajó activamente en el calentamiento (así viene por defecto). Desmarca los días que no: se descuentan 30 minutos de su tarifa. Solo quien participa en el calentamiento (se configura en la ficha del empleado), solo sus días de trabajo y hasta hoy. Los días festivos (🎉) no hay calentamiento.</p>
       </div>
       {msg && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{msg}</p>}
       <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
         <table className="text-xs">
           <thead><tr className="bg-slate-100 text-slate-500"><th className="sticky left-0 bg-slate-100 px-3 py-2 text-left">Empleado</th>
-            {days.map(x => <th key={x.iso} className={`px-1 py-1 text-center ${x.w === 0 ? 'text-slate-300' : ''}`}>{WD[x.w]}<br />{x.d}</th>)}<th className="px-2">Sin calent.</th></tr></thead>
+            {days.map(x => <th key={x.iso} title={holiday(companyId, x.iso) ?? ''} className={`px-1 py-1 text-center ${x.w === 0 || holiday(companyId, x.iso) ? 'text-slate-300' : ''}`}>{WD[x.w]}<br />{x.d}{holiday(companyId, x.iso) && <><br />🎉</>}</th>)}<th className="px-2">Sin calent.</th></tr></thead>
           <tbody>{emps.map(emp => {
-            const off = days.filter(x => emp.work_days.includes(x.w) && x.iso <= now && marks[`${emp.id}|${x.iso}`] === false).length;
+            const off = days.filter(x => emp.work_days.includes(x.w) && x.iso <= now && !holiday(companyId, x.iso) && marks[`${emp.id}|${x.iso}`] === false).length;
             return (
               <tr key={emp.id} className="border-t">
                 <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-1.5 font-medium"><PersonLink kind="employee" id={emp.id}>{emp.full_name}</PersonLink></td>
                 {days.map(x => {
-                  const k = `${emp.id}|${x.iso}`; const works = emp.work_days.includes(x.w) && x.iso <= now;
+                  const k = `${emp.id}|${x.iso}`; const works = emp.work_days.includes(x.w) && x.iso <= now && !holiday(companyId, x.iso);
                   return <td key={x.iso} className="px-1 text-center">{works
                     ? <input type="checkbox" disabled={!canEdit || busy === k} checked={marks[k] ?? true} onChange={() => toggle(emp, x.iso)} title={x.iso} />
                     : <span className="text-slate-200">·</span>}</td>;

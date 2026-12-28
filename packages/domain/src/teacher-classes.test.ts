@@ -25,3 +25,11 @@ test('reporte del maestro: tarde, suplencia, no hubo clase y justificada', () =>
   assert.equal(s.late, 1); assert.equal(s.covered, 1); assert.equal(s.noClass, 1); assert.equal(s.subsGiven, 1);
   assert.equal(s.scheduled, 5); assert.equal(s.given, 5); assert.equal(s.missed, 0);
 });
+
+test('día festivo: no hubo clase y no cuenta como falta del maestro', () => {
+  const a: Assignment = { classId: 'bg', activity: 'Baby Gym 1', start: '16:00', end: '17:00', weekdays: [1], from: '2026-11-01', to: null, role: 'titular' };
+  const r = teacherReport({ employeeId: 'vane', from: '2026-11-16', to: '2026-11-16', today: '2026-11-30', toleranceMin: 5, assignments: [a], covers: [], changes: [],
+    days: [], holidays: { '2026-11-16': 'Revolución Mexicana' } });
+  assert.equal(r.classes[0].status, 'no_hubo'); assert.equal(r.classes[0].note, 'Día festivo: Revolución Mexicana');
+  assert.equal(r.summary.missed, 0); assert.equal(r.summary.noClass, 1);
+});

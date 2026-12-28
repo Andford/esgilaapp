@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { useHolidays } from '../lib/holidays';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 import { Modal } from './ui';
@@ -109,8 +110,12 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
   const [times, setTimes] = useState<Record<string, string>>({}); const [adding, setAdding] = useState(''); const [busy, setBusy] = useState(false);
   const [addTime, setAddTime] = useState(''); const [addQ, setAddQ] = useState(''); const [editT, setEditT] = useState<string | null>(null);
   const wd = dow(date);
-  // Clases con alumnas ese día de la semana, la más cercana a la hora actual primero.
-  const dayClasses = useMemo(() => classes.filter(c => c.is_active && (rosterFor(enr, c.id, date).some(e => e.weekdays.includes(wd)) || trials.some(t => t.class_id === c.id))), [classes, enr, date, wd, trials]);
+  const { companies, companyId } = useAuth();
+  const cos = useMemo(() => [...new Set([...classes.map(c => c.company_id), ...(companyId === 'all' ? companies.map(c => c.id) : [companyId])])], [classes, companies, companyId]);
+  const { off, holidays } = useHolidays(cos, date, date);
+  const holidayHere = cos.map(co => off(co, date)).find(Boolean) ?? null;
+  // Clases con alumnas ese día de la semana, la más cercana a la hora actual primero. Los días festivos no hay clases.
+  const dayClasses = useMemo(() => classes.filter(c => c.is_active && !holidays[`${c.company_id}|${date}`] && (rosterFor(enr, c.id, date).some(e => e.weekdays.includes(wd)) || trials.some(t => t.class_id === c.id))), [classes, enr, date, wd, trials, holidays]);
   const [classId, setClassId] = useState('');
   useEffect(() => {
     if (dayClasses.some(c => c.id === classId)) return;
@@ -163,6 +168,7 @@ function RollCall({ classes, students, enr, onOpen }: { classes: Cls[]; students
         {cls && date === todayMx() && <button className="rounded-xl border px-3 py-2 text-sm" onClick={() => { setScan(true); setScanMsg(null); }}>📷 Escanear credencial</button>}
         {scan && <QrScanner onCode={scanned} onClose={() => setScan(false)} />}
         {scanMsg && <p className="w-full rounded-lg bg-slate-50 p-2 text-sm">{scanMsg}</p>}
+        {holidayHere && !cls && <p className="w-full rounded-xl border border-slate-200 bg-slate-100 p-3 text-sm text-slate-700">🎉 <b>Día festivo: {holidayHere}.</b> No hay clases, así que no se toma lista ni cuenta como falta. (Se cambia en Calendario.)</p>}
         {cls && <p className="pb-2 text-sm text-slate-500">{WD[wd]} · {list.length} alumnas · <span className="text-green-700">{present} llegaron</span> · <span className="text-red-700">{absent} faltaron</span> · {pending.length} sin marcar</p>}
       </div>
       {cls && list.length > 0 && <div className="flex flex-wrap gap-2">
@@ -217,6 +223,7 @@ function WeekView({ classes, students, enr, onOpen }: { classes: Cls[]; students
   const [mode, setMode] = usePersisted<'clases' | 'faltas'>('alumnas.semana.modo', 'faltas');
   const [att, setAtt] = useState<Att[]>([]); const [trials, setTrials] = useState<Trial[]>([]);
   const days = Array.from({ length: 6 }, (_, i) => plusDays(mon, i));
+  const { off } = useHolidays([...new Set(classes.map(c => c.company_id))], days[0], days[5]);
   useEffect(() => {
     Promise.all([supabase.from('student_attendance_latest').select('*').gte('date', days[0]).lte('date', days[5]),
       supabase.from('trial_classes').select('id,student_id,class_id,date,attended').gte('date', days[0]).lte('date', days[5]).is('cancelled_at', null)])
@@ -225,7 +232,7 @@ function WeekView({ classes, students, enr, onOpen }: { classes: Cls[]; students
   }, [mon]);
   const sById = new Map(students.map(x => [x.id, x]));
   const shown = classes.filter(c => c.is_active && (!fClass || c.id === fClass)).map(c => {
-    const due = (d: string) => new Set([...rosterFor(enr, c.id, d).filter(e => e.weekdays.includes(dow(d))).map(e => e.student_id), ...trials.filter(t => t.class_id === c.id && t.date === d).map(t => t.student_id)]);
+    const due = (d: string) => off(c.company_id, d) ? new Set<string>() : new Set([...rosterFor(enr, c.id, d).filter(e => e.weekdays.includes(dow(d))).map(e => e.student_id), ...trials.filter(t => t.class_id === c.id && t.date === d).map(t => t.student_id)]);
     const ids = new Set<string>(); days.forEach(d => { due(d).forEach(x => ids.add(x)); att.filter(a => a.class_id === c.id && a.date === d).forEach(a => ids.add(a.student_id)); });
     return { c, due, list: [...ids].map(id => sById.get(id)).filter(Boolean).sort((a, b) => a!.full_name.localeCompare(b!.full_name)) as Stu[] };
   }).filter(x => x.list.length);
@@ -248,7 +255,7 @@ function WeekView({ classes, students, enr, onOpen }: { classes: Cls[]; students
         <div key={c.id} className="overflow-x-auto rounded-xl bg-white shadow-sm">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-2 text-left text-sm text-slate-800">{c.activity} · {c.start_time}–{c.end_time}</th>
-              {days.map(d => <th key={d} className={`px-2 py-2 ${d === today ? 'text-brand' : ''}`}>{WD[dow(d)]} {+d.slice(8)}</th>)}<th className="px-2 py-2">Vino</th></tr></thead>
+              {days.map(d => <th key={d} className={`px-2 py-2 ${d === today ? 'text-brand' : ''}`} title={off(c.company_id, d) ?? ''}>{WD[dow(d)]} {+d.slice(8)}{off(c.company_id, d) && <span className="block text-[10px] font-normal text-slate-400">festivo</span>}</th>)}<th className="px-2 py-2">Vino</th></tr></thead>
             <tbody>{list.map(s => { let came = 0, exp = 0; return (
               <tr key={s.id} className="border-t">
                 <td className="px-3 py-1.5"><button className="text-left hover:text-brand" onClick={() => onOpen(s)}>{s.full_name}</button>
@@ -667,10 +674,11 @@ function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged
   useEffect(() => { loadBal(); }, [loadBal]);
   const changed = () => { reloadMe(); load(); loadBal(); onChanged(); };
 
+  const { off } = useHolidays([s.company_id], `${month}-01`, new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).toISOString().slice(0, 10));
   const mine = classes.flatMap(c => rosterFor(enr, c.id, month + '-01').filter(e => e.student_id === s.id).map(e => ({ ...e, c })));
   const today = todayMx(); const daysInMonth = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
   const expected = mine.flatMap(e => Array.from({ length: daysInMonth }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
-    .filter(d => d <= today && e.weekdays.includes(dow(d))).map(d => ({ d, c: e.c })));
+    .filter(d => d <= today && e.weekdays.includes(dow(d)) && !off(e.c.company_id, d)).map(d => ({ d, c: e.c })));
   const came = att.filter(a => a.arrival).length, missed = att.filter(a => !a.arrival).length, extra = att.filter(a => a.extra && a.arrival).length;
   const unmarked = expected.filter(x => !att.some(a => a.date === x.d && a.class_id === x.c.id)).length;
   const net = bal ? bal.owed + bal.pendingReceipts - bal.credit : 0;

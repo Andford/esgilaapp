@@ -1523,3 +1523,27 @@ begin
   if n > 0 then raise exception 'quedan % políticas UPDATE sin revisión de la fila nueva', n; end if;
   raise notice 'OK: seguridad';
 end $$;
+
+-- 0078: días festivos sin asistencia
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        st uuid := (select id from public.students where evo_id = '1321' and company_id = vin);
+        cl uuid := (select id from public.class_groups where company_id = vin and activity = 'Baby Gym 1');
+        d date := app.today_mx() - 10; d2 date := app.today_mx() - 9; ev uuid; ok boolean;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  -- antes de marcar el festivo ya había lista del día d2 (se podrá corregir)
+  insert into public.student_attendance (company_id, student_id, class_id, date, arrival) values (vin, st, cl, d2, '16:00');
+  insert into public.calendar_events (company_id, date, end_date, kind, title) values (vin, d, d2, 'festivo', 'Día de prueba') returning id into ev;
+  ok := false; begin insert into public.student_attendance (company_id, student_id, class_id, date, arrival) values (vin, st, cl, d, '16:00'); exception when others then ok := true; end;
+  if not ok then raise exception 'se tomó lista en día festivo'; end if;
+  insert into public.student_attendance (company_id, student_id, class_id, date, arrival, annulled) values (vin, st, cl, d2, null, true);   -- quitar sí se puede
+  insert into public.student_attendance (company_id, student_id, class_id, date, arrival) values (vin, st, cl, d2, '16:10');   -- corregir lo previo sí
+  -- cancelado el festivo, vuelve a dejar
+  update public.calendar_events set cancelled_at = now(), cancelled_by = dir where id = ev;
+  insert into public.student_attendance (company_id, student_id, class_id, date, arrival) values (vin, st, cl, d, '16:00');
+  reset role;
+  raise notice 'OK: festivos sin asistencia';
+end $$;

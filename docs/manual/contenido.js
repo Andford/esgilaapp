@@ -127,6 +127,7 @@ module.exports = {
   'Guarda. Las personas a las que va dirigido verán el contador rojo en Calendario ([[pantalla-contadores]]).',
 ]],
 ['p', 'Un evento no se borra: se cancela con **Cancelar evento**. Los eventos también se usan en Caja (ventas ligadas a un evento) y en Gastos por evento ([[rep-gastos]]).'],
+['p', '**Días festivos:** un evento de tipo «Día festivo / sin clases», o un día inhábil para todo el personal, apaga la asistencia de ese día. No hay pase de lista; en la asistencia semanal y en la ficha no cuenta como falta, ni sale en el reporte de faltas para WhatsApp. Tampoco cuenta en las llegadas de maestros («No hubo clase»), en el calentamiento, en la asistencia y uniforme de coaches ni en los indicadores. Si ya se había tomado lista antes de poner el festivo, se puede corregir o quitar. Para el checador y la nómina del personal, regístralo también como día inhábil (ahí eliges si se paga).'],
 ['p', 'En el mismo calendario aparecen los **días inhábiles, vacaciones, permisos e incapacidades** del personal, cada uno con su color (⛔ 🏖️ 📝 🩹). Al tocar uno ves las fechas, si se paga y a quién aplica. Quien tiene permiso de editar el checador o la nómina puede agregarlos con **+ Día inhábil o vacaciones**; se cambian o cancelan en Asistencia del personal ([[personal-checador]]).'],
 ['h2', 'cal-coaches', 'Coaches (horarios)'],
 ['p', 'Muestra el horario semanal de cada coach. El horario base se repite cada semana (se edita en el expediente, [[emp-horario]]); los cambios de un día concreto se hacen aquí, en el calendario, como excepciones.'],

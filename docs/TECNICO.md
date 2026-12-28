@@ -2,7 +2,7 @@
 
 Para quien tenga que mantener, desplegar o revisar la app sin haberla construido. Las decisiones de diseño originales están en `ARQUITECTURA.md`, el uso diario en el manual (`docs/manual/`) y la configuración de correo en `correo-recibos.md`.
 
-Última revisión: 23/12/2026 (hasta la migración 0077).
+Última revisión: 28/12/2026 (hasta la migración 0078).
 
 ---
 
@@ -50,6 +50,7 @@ docs/                            este documento, arquitectura, manual, correo
 - **Todo dato de negocio lleva `company_id`.** El selector de empresa de la UI solo filtra; el acceso real lo da RLS.
 - **Nada se borra.** Se cancela o anula con motivo (`cancelled_at` + `cancel_reason`, `revoked_at`, `hidden_at`). Hay triggers que impiden `DELETE`. Las únicas excepciones son tablas de relación: eventos de un producto y reparto por producto.
 - **Historial:** `audit_log` guarda cada alta y cambio por trigger, con quién y cuándo. Solo la ve el director.
+- **Días festivos:** `app.holiday_title(company, día)` (evento festivo del calendario o día inhábil para todos) bloquea con trigger el registro nuevo de asistencia de alumnas, de coaches, calentamiento e indicadores; en la UI se usa `lib/holidays.ts`.
 - **Versiones de nómina:** cada recálculo crea una versión; las anteriores se pueden consultar o restaurar.
 
 ---

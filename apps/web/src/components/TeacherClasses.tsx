@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PersonLink } from '../lib/person';
 import { supabase } from '../lib/supabase';
+import { loadHolidays } from '../lib/holidays';
 import { useAuth } from '../lib/auth';
 import { usePersisted } from '../lib/usePersisted';
 import { ModuleTabs, Modal } from './ui';
@@ -66,10 +67,12 @@ function Arrivals({ co, classes, emps, cts, ccs }: { co: string; classes: Cls[];
     const list = emps.filter(e => teacherIds.includes(e.id));
     if (!list.length) { setRows([]); return; }
     (async () => {
-      const [att, tol, roll] = await Promise.all([
+      const [att, tol, roll, hol] = await Promise.all([
         loadAttendance(co, list.map(e => ({ id: e.id, full_name: e.full_name, company_id: e.company_id, state: e.state, department_id: e.department_id ?? undefined })) as EmpLite[], cur.start, cur.end),
         supabase.from('companies').select('late_tolerance_min').eq('id', co).single(),
-        supabase.from('student_attendance_latest').select('class_id,date,arrival').eq('annulled', false).in('class_id', classes.map(c => c.id)).gte('date', cur.start).lte('date', cur.end)]);
+        supabase.from('student_attendance_latest').select('class_id,date,arrival').eq('annulled', false).in('class_id', classes.map(c => c.id)).gte('date', cur.start).lte('date', cur.end),
+        loadHolidays([co], cur.start, cur.end)]);
+      const holidays = Object.fromEntries(Object.entries(hol).map(([k, v]) => [k.split('|')[1], v]));
       const tl = (tol.data as { late_tolerance_min: number } | null)?.late_tolerance_min ?? 5;
       const lc: Record<string, number> = {}; for (const r of (roll.data ?? []) as { class_id: string; date: string; arrival: string | null }[]) if (r.arrival) lc[`${r.class_id}|${r.date}`] = (lc[`${r.class_id}|${r.date}`] ?? 0) + 1;
       setLists(lc);
@@ -80,7 +83,7 @@ function Arrivals({ co, classes, emps, cts, ccs }: { co: string; classes: Cls[];
           const k = classes.find(x => x.id === c.class_id);
           return { classId: c.class_id, activity: k?.activity ?? '—', start: k?.start_time ?? '00:00', end: k?.end_time ?? '00:00', weekdays: [], from: c.date, to: c.date, role: 'titular' as const, date: c.date };
         });
-        const r = teacherReport({ employeeId: e.id, from: cur.start, to: cur.end, today: t, assignments: mine, covers, changes, toleranceMin: tl,
+        const r = teacherReport({ employeeId: e.id, from: cur.start, to: cur.end, today: t, assignments: mine, covers, changes, toleranceMin: tl, holidays,
           days: (a?.days ?? []).map(d => ({ date: d.date, punches: d.punches, excused: d.excused })) });
         return { emp: e, ...r };
       }).sort((x, y) => y.summary.late + y.summary.missed - (x.summary.late + x.summary.missed)));

@@ -24,7 +24,7 @@ export function evalClass(punches: readonly string[], start: string, end: string
 }
 
 export function teacherReport(o: { employeeId: string; from: string; to: string; today: string; assignments: Assignment[]; covers: (Assignment & { date: string })[];
-  changes: ClassChange[]; days: TeacherDay[]; toleranceMin: number }): { classes: ClassResult[]; summary: TeacherSummary } {
+  changes: ClassChange[]; days: TeacherDay[]; toleranceMin: number; holidays?: Record<string, string> }): { classes: ClassResult[]; summary: TeacherSummary } {
   const out: ClassResult[] = [];
   const dayOf = (d: string) => o.days.find(x => x.date === d);
   const last = o.to < o.today ? o.to : o.today;   // los días que no han pasado no cuentan
@@ -35,6 +35,8 @@ export function teacherReport(o: { employeeId: string; from: string; to: string;
     for (const a of [...mine, ...extra].sort((x, y) => x.start.localeCompare(y.start))) {
       const ch = o.changes.find(c => c.classId === a.classId && c.date === d);
       const base = { date: d, classId: a.classId, activity: a.activity, start: a.start, end: a.end, role: a.role, substitute: a.substitute };
+      const fest = o.holidays?.[d];   // día festivo / sin clases: no hubo clase para nadie
+      if (fest) { out.push({ ...base, status: 'no_hubo', arrival: null, lateMin: 0, note: `Día festivo: ${fest}` }); continue; }
       if (ch?.kind === 'no_hubo') { out.push({ ...base, status: 'no_hubo', arrival: null, lateMin: 0, note: ch.reason }); continue; }
       if (!a.substitute && ch?.kind === 'suplencia' && ch.substituteId !== o.employeeId) { out.push({ ...base, status: 'suplida', arrival: null, lateMin: 0, note: ch.reason }); continue; }
       const e = evalClass(day?.punches ?? [], a.start, a.end, o.toleranceMin);
