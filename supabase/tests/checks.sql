@@ -1547,3 +1547,29 @@ begin
   reset role;
   raise notice 'OK: festivos sin asistencia';
 end $$;
+
+-- 0079: importar planes vigentes de EVO
+do $$
+declare dir uuid := (select id from public.app_users where email = 'aldost228@gmail.com');
+        vin uuid := (select id from public.companies where trade_name = 'ESGILA Viñedos');
+        pl uuid; pl2 uuid; res jsonb; st uuid; m date := date_trunc('month', app.today_mx())::date;
+begin
+  perform set_config('request.jwt.claim.sub', dir::text, true);
+  set local role authenticated;
+  insert into public.plans (company_id, discipline, name, hours_per_week) values (vin, 'ImportEVO', '3 horas por semana', 3) returning id into pl;
+  insert into public.plans (company_id, discipline, name, hours_per_week) values (vin, 'ImportEVO', '2 horas por semana', 2) returning id into pl2;
+  res := public.import_evo_plans(vin, jsonb_build_array(
+    jsonb_build_object('evo_id', '1321', 'name', 'María Emilia', 'description', '3 Horas por Semana ImportEVO', 'start_month', m, 'plan_id', pl, 'weekdays', '[2,4]'::jsonb),
+    jsonb_build_object('evo_id', '99901', 'name', 'Nueva De EVO', 'description', '2 Horas por Semana ImportEVO', 'start_month', m, 'plan_id', pl2, 'create_student', true, 'beca', true),
+    jsonb_build_object('evo_id', '99902', 'name', 'No Existe', 'description', '2 Horas por Semana ImportEVO', 'start_month', m, 'plan_id', pl2)));
+  if (res->>'created')::int <> 2 or (res->>'students')::int <> 1 or jsonb_array_length(res->'errors') <> 1 then raise exception 'importar planes: %', res; end if;
+  select id into st from public.students where company_id = vin and evo_id = '99901';
+  if not exists (select 1 from public.subscription_adjustments a join public.subscriptions s on s.id = a.subscription_id where s.student_id = st and a.kind = 'beca') then raise exception 'no registró la beca'; end if;
+  res := public.import_evo_plans(vin, jsonb_build_array(jsonb_build_object('evo_id', '1321', 'name', 'María Emilia', 'description', '3 Horas por Semana ImportEVO', 'start_month', m, 'plan_id', pl)));
+  if (res->>'skipped')::int <> 1 or (res->>'created')::int <> 0 then raise exception 'reimportar duplicó el plan: %', res; end if;
+  -- cambio de plan: reemplaza el anterior
+  res := public.import_evo_plans(vin, jsonb_build_array(jsonb_build_object('evo_id', '1321', 'name', 'María Emilia', 'description', '2 Horas por Semana ImportEVO', 'start_month', m, 'plan_id', pl2, 'replace', true)));
+  if (res->>'replaced')::int <> 1 then raise exception 'no reemplazó el plan anterior: %', res; end if;
+  reset role;
+  raise notice 'OK: importar planes de EVO';
+end $$;

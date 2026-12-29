@@ -5,6 +5,7 @@ import { usePersisted } from '../lib/usePersisted';
 import { formatMXN } from '../lib/money';
 import { useGroupLoads, loadLabel } from '../lib/groupLoad';
 import { ModuleTabs, Modal } from './ui';
+import EvoPlansImport from './EvoPlansImport';
 
 const field = 'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand';
 const btn = 'rounded-lg bg-brand px-3 py-2 text-sm text-white disabled:opacity-50';
@@ -30,8 +31,8 @@ export default function Billing() {
   const canCfg = can('billing', 'configure');
   const [co, setCo] = useCompany();
   const tabs: [string, string][] = [['tabla', 'Tabla de precios'], ['planes', 'Planes por disciplina']];
-  const settings: [string, string][] = [['reglas', 'Reglas de cobro, anualidad y formas de pago']];
-  const [tab0, setTab] = usePersisted('cobranza.tab', 'planes'); const tab = ['tabla', 'planes', 'reglas'].includes(tab0) ? tab0 : 'planes';
+  const settings: [string, string][] = [['reglas', 'Reglas de cobro, anualidad y formas de pago'], ...(can('billing', 'edit') ? [['importar-evo', 'Importar planes de EVO'] as [string, string]] : [])];
+  const [tab0, setTab] = usePersisted('cobranza.tab', 'planes'); const tab = ['tabla', 'planes', 'reglas', ...(can('billing', 'edit') ? ['importar-evo'] : [])].includes(tab0) ? tab0 : 'planes';
   return (
     <div className="space-y-4">
       <ModuleTabs id="cobranza" tabs={tabs} settings={settings} value={tab} onChange={setTab}
@@ -40,6 +41,7 @@ export default function Billing() {
       {co && tab === 'tabla' && <PriceTable co={co} canCfg={canCfg} />}
       {co && tab === 'planes' && <Plans co={co} canCfg={canCfg} />}
       {co && tab === 'reglas' && <Rules co={co} canCfg={canCfg} />}
+      {co && tab === 'importar-evo' && <EvoPlansImport co={co} />}
     </div>
   );
 }

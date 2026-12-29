@@ -2,7 +2,7 @@
 
 Para quien tenga que mantener, desplegar o revisar la app sin haberla construido. Las decisiones de diseño originales están en `ARQUITECTURA.md`, el uso diario en el manual (`docs/manual/`) y la configuración de correo en `correo-recibos.md`.
 
-Última revisión: 28/12/2026 (hasta la migración 0078).
+Última revisión: 28/12/2026 (hasta la migración 0079).
 
 ---
 
@@ -74,7 +74,7 @@ docs/                            este documento, arquitectura, manual, correo
 | Productos e inventario | `products`, `product_events`, `stock_moves` (con autorización), `product_splits`, `profit_applications` |
 | Gastos y eventos | `expenses` (con autorización y reparto), `expense_categories`, `recurring_expenses`, `events` |
 | Comunicación | `announcements`, `announcement_reads`, `chat_threads`, `chat_members`, `chat_messages`, `calendar_events`, `event_targets`, `parent_feedback`, `tasks`, `task_notes` |
-| Importaciones EVO (temporales) | `evo_imports`, `evo_concepts` |
+| Importaciones EVO (temporales) | `evo_imports`, `evo_concepts`. Hay 3 importadores: lista de alumnas (`import_evo`), historial de caja (`import_evo_sales`) y planes vigentes (`import_evo_plans`, 0079; corre con el RLS de quien importa) |
 
 Las vistas más usadas son `sale_balances` (saldo por recibo), `stock_levels` (existencias; solo lo autorizado) y `paid_months`. Todas usan `security_invoker`, es decir, respetan el RLS de quien consulta.
 
