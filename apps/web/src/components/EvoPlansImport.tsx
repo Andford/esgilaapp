@@ -3,12 +3,14 @@ import { supabase } from '../lib/supabase';
 import { formatMXN } from '../lib/money';
 import { parseEvoPlans, priceDiff, type EvoPlans, type EvoPlanRow } from '@domain/evo-plans';
 import { planFromEvo } from '@domain/evo-caja';
+import { REASONS } from './Students';
 
 // Importar los planes vigentes de las alumnas desde el reporte de EVO «Mensual recurrente - cobro manual».
 const field = 'rounded-lg border border-slate-200 px-2 py-1 text-sm';
 const money = (c: number) => formatMXN(Math.round(c));
 const SKIP = '';
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const prevM = (ym: string) => { const d = new Date(`${ym}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
 const ml = (ym: string) => `${MES[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const isBeca = (d: string) => /\bbeca\b/i.test(d);
@@ -21,7 +23,7 @@ function matchPlan(d: string, plans: Plan[]): Plan | null {
 }
 
 interface Plan { id: string; discipline: string; name: string; hours_per_week: number | null; price_cents: number | null; kind: string; is_active: boolean }
-interface Stu { id: string; evo_id: string | null; full_name: string; withdrawn_on: string | null }
+interface Stu { id: string; evo_id: string | null; full_name: string; withdrawn_on: string | null; kind: string }
 interface Sub { id: string; student_id: string; plan_id: string; start_month: string; end_month: string | null }
 interface Enr { student_id: string; class_id: string; weekdays: number[]; month: string; class_groups: { activity: string; discipline: string | null } | null }
 interface Ctx { plans: Plan[]; stu: Map<string, Stu>; subs: Sub[]; enr: Enr[]; saved: Record<string, string> }
@@ -32,6 +34,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
   const [map, setMap] = useState<Record<string, string>>({});   // descripción → plan_id o '' (no importar)
   const [ch, setCh] = useState<Record<string, Choice>>({}); const [view, setView] = useState<'todas' | 'revisar'>('revisar');
   const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false); const [done, setDone] = useState<string | null>(null); const [last, setLast] = useState<File[]>([]);
+  const [bajaCh, setBajaCh] = useState<Record<string, boolean>>({}); const [reason, setReason] = useState('Sin respuesta (dejó de venir)');
 
   async function read(list: File[], keepDone = false) {
     setMsg(null); if (!keepDone) setDone(null); setBusy(true); setLast(list);
@@ -50,7 +53,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
       const minMonth = [...r.rows.map(x => x.start)].sort()[0].slice(0, 7);
       const [p, s, sb, e, ec] = await Promise.all([
         supabase.from('plans_v').select('id,discipline,name,hours_per_week,price_cents,kind,is_active').eq('company_id', co),
-        supabase.from('students').select('id,evo_id,full_name,withdrawn_on').eq('company_id', co).not('evo_id', 'is', null).limit(5000),
+        supabase.from('students').select('id,evo_id,full_name,withdrawn_on,kind').eq('company_id', co).not('evo_id', 'is', null).limit(5000),
         supabase.from('subscriptions').select('id,student_id,plan_id,start_month,end_month').eq('company_id', co).is('cancelled_at', null).not('student_id', 'is', null).limit(5000),
         supabase.from('student_enrollments').select('student_id,class_id,weekdays,month,class_groups(activity,discipline)').eq('company_id', co).gte('month', `${minMonth}-01`).limit(5000),
         supabase.from('evo_concepts').select('description,plan_id').eq('company_id', co).eq('target', 'plan'),
@@ -64,7 +67,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
         const sv = saved[norm(d)]; const sg = matchPlan(d, plans);
         m[d] = sv && plans.some(x => x.id === sv) ? sv : sg?.id ?? SKIP;
       }
-      setRep(r); setCtx(c); setMap(m); setCh({}); setFiles(list.map(f => f.name).join(', '));
+      setRep(r); setCtx(c); setMap(m); setCh({}); setBajaCh({}); setFiles(list.map(f => f.name).join(', '));
     } catch (e) { setMsg((e as Error).message); }
     setBusy(false);
   }
@@ -94,6 +97,28 @@ export default function EvoPlansImport({ co }: { co: string }) {
       return { key, r, m, st, plan, pid, has, others, pd, old, g, c, status };
     });
   }, [rep, ctx, map, ch]);
+  // Las que ya no aparecen en el mes más reciente → baja (último mes = el anterior a que dejaron de aparecer)
+  const bajas = useMemo(() => {
+    if (!rep || !ctx || !rep.latestStart) return [];
+    const latest = rep.latestStart; const inLatest = new Set(rep.rows.filter(r => r.start.slice(0, 7) === latest).map(r => r.evoId));
+    const out: { st: Stu; last: string; why: string; def: boolean }[] = []; const seen = new Set<string>();
+    // a) venían en un mes anterior del reporte y ya no están en el último
+    for (const r of rep.rows) {
+      if (inLatest.has(r.evoId) || seen.has(r.evoId)) continue;
+      const st = ctx.stu.get(r.evoId); if (!st || st.withdrawn_on || st.kind !== 'alumna') continue;
+      seen.add(r.evoId); out.push({ st, last: prevM(latest), why: `Estaba en EVO en ${ml(r.start.slice(0, 7))} y en ${ml(latest)} ya no`, def: true });
+    }
+    // b) tienen plan en la app ese mes pero no vienen en el reporte (pueden tener otro tipo de contrato en EVO)
+    const m = `${latest}-01`;
+    for (const st of ctx.stu.values()) {
+      if (!st.evo_id || inLatest.has(st.evo_id) || seen.has(st.evo_id) || st.withdrawn_on || st.kind !== 'alumna') continue;
+      if (!ctx.subs.some(x => x.student_id === st.id && x.start_month <= m && (!x.end_month || x.end_month >= m))) continue;
+      seen.add(st.evo_id); out.push({ st, last: prevM(latest), why: `Tiene plan en la app pero no viene en el reporte de ${ml(latest)}`, def: false });
+    }
+    return out.sort((a, b) => a.st.full_name.localeCompare(b.st.full_name, 'es'));
+  }, [rep, ctx]);
+  const bajaOn = (id: string, def: boolean) => bajaCh[id] ?? def;
+  const toWithdraw = bajas.filter(b => bajaOn(b.st.id, b.def));
   const set = (key: string, p: Partial<Choice>) => setCh(x => ({ ...x, [key]: { ...(rows.find(r => r.key === key)!.c), ...p } }));
   const planName = (id: string) => { const p = ctx?.plans.find(x => x.id === id); return p ? `${p.discipline} · ${p.name}` : '—'; };
   const descs = useMemo(() => { const c = new Map<string, { n: number; prices: number[] }>(); for (const r of rep?.rows ?? []) { const x = c.get(r.description) ?? { n: 0, prices: [] }; x.n++; x.prices.push(r.totalCents); c.set(r.description, x); } return [...c.entries()].sort((a, b) => b[1].n - a[1].n); }, [rep]);
@@ -118,8 +143,13 @@ export default function EvoPlansImport({ co }: { co: string }) {
       const d = data as { created: number; skipped: number; students: number; replaced: number; errors: string[] };
       c += d.created; s += d.skipped; n += d.students; rp += d.replaced; errs.push(...d.errors);
     }
+    let nb = 0;
+    for (const b of toWithdraw) {
+      const { error } = await supabase.rpc('withdraw_student', { p_student: b.st.id, p_reason: reason, p_note: `Importación de EVO: ${b.why}`, p_last_month: `${b.last}-01` });
+      if (error) errs.push(`${b.st.full_name} (baja): ${error.message}`); else nb++;
+    }
     setBusy(false);
-    setDone(`Listo: ${c} alumnas agregadas a su plan${n ? `, ${n} alumnas nuevas` : ''}${rp ? `, ${rp} planes anteriores terminados por cambio` : ''}${s ? `, ${s} ya los tenían` : ''}.` + (errs.length ? `\nNo se pudieron: ${errs.join(' · ')}` : ''));
+    setDone(`Listo: ${c} alumnas agregadas a su plan${nb ? `, ${nb} dadas de baja` : ''}${n ? `, ${n} alumnas nuevas` : ''}${rp ? `, ${rp} planes anteriores terminados por cambio` : ''}${s ? `, ${s} ya los tenían` : ''}.` + (errs.length ? `\nNo se pudieron: ${errs.join(' · ')}` : ''));
     await read(last, true);   // se vuelve a leer: ahora salen como «Ya lo tiene»
   }
 
@@ -162,7 +192,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
               <td className="px-2 py-1.5"><input type="checkbox" disabled={!x.pid || x.has} checked={x.c.on && !!x.pid && !x.has} onChange={e => set(x.key, { on: e.target.checked })} /></td>
               <td className="px-2 py-1.5"><span className="font-medium">{x.st?.full_name ?? x.r.name}</span> <span className="text-xs text-slate-400">#{x.r.evoId}</span>
                 <span className={`ml-1 rounded-full px-1.5 text-[10px] font-semibold ${badge[x.status][1]}`}>{badge[x.status][0]}</span>
-                {x.old && <span className="block text-xs text-amber-700">Solo aparece en {ml(x.r.start.slice(0, 7))}; no está en {ml(rep.latestStart)} (¿baja?)</span>}
+                {x.old && <span className="block text-xs text-amber-700">Solo aparece en {ml(x.r.start.slice(0, 7))}; no está en {ml(rep.latestStart)} (abajo, en «dar de baja»)</span>}
                 {x.st?.withdrawn_on && <span className="block text-xs text-amber-700">Dada de baja en la app el {x.st.withdrawn_on}</span>}</td>
               <td className="px-2 py-1.5 text-xs">{x.r.description}</td>
               <td className="px-2 py-1.5 text-xs">{ml(x.m.slice(0, 7))}</td>
@@ -177,8 +207,16 @@ export default function EvoPlansImport({ co }: { co: string }) {
               <td className={`px-2 py-1.5 text-right text-xs ${x.r.owedCents ? 'text-red-700' : 'text-slate-400'}`}>{x.r.owedCents ? money(x.r.owedCents) : '—'}</td>
             </tr>)}
               {!shown.length && <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Nada que revisar: todo coincide. Cambia a «Todas» para verlas.</td></tr>}</tbody></table></div>
+          {bajas.length > 0 && <div className="border-t px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-sm font-semibold">3. Ya no aparecen en {ml(rep.latestStart)}: dar de baja</p>
+              <label className="text-xs">Motivo <select className={field} value={reason} onChange={e => setReason(e.target.value)}>{REASONS.filter(r => r !== 'Otro').map(r => <option key={r}>{r}</option>)}</select></label></div>
+            <p className="text-xs text-slate-500">Se dan de baja con último mes {ml(prevM(rep.latestStart))}: sus planes terminan ese mes y ya no generan adeudo después. Queda en su historial; se pueden reactivar desde su ficha.</p>
+            <div className="mt-2 divide-y divide-slate-100">{bajas.map(b => <label key={b.st.id} className="flex items-start gap-2 py-1.5 text-sm">
+              <input type="checkbox" className="mt-1" checked={bajaOn(b.st.id, b.def)} onChange={e => setBajaCh({ ...bajaCh, [b.st.id]: e.target.checked })} />
+              <span><b>{b.st.full_name}</b> <span className="text-xs text-slate-400">#{b.st.evo_id}</span><span className={`block text-xs ${b.def ? 'text-slate-500' : 'text-amber-700'}`}>{b.why}{b.def ? '' : ' — revisa: puede tener otro tipo de contrato en EVO'}</span></span></label>)}</div>
+          </div>}
           <div className="flex flex-wrap items-center gap-3 border-t p-4">
-            <button className="rounded-xl bg-brand px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy || !toImport.length} onClick={run}>Agregar {toImport.length} alumnas a sus planes</button>
+            <button className="rounded-xl bg-brand px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy || (!toImport.length && !toWithdraw.length)} onClick={run}>Agregar {toImport.length} alumnas a sus planes{toWithdraw.length ? ` y dar de baja a ${toWithdraw.length}` : ''}</button>
             <p className="flex-1 text-xs text-slate-500">Cada plan empieza el mes en que inicia su periodo en EVO. El grupo y los días salen de la lista de alumnas de EVO que ya importaste. «Precio especial» registra la diferencia como descuento fijo; el pronto pago no hace falta, la app lo calcula sola.
               El adeudo de EVO es solo informativo: en la app lo que deben sale de los planes menos los pagos (importa también el historial de caja de EVO para que cuadre).</p>
           </div>

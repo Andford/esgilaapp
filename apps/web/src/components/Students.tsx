@@ -641,7 +641,7 @@ function EvoImport({ onDone }: { onDone: () => void }) {
 }
 
 // ---------------------------------------------------------------- Ficha
-const REASONS = ['Cambio de domicilio', 'Motivos económicos', 'Horarios', 'Cambió de actividad o deporte', 'Lesión o salud', 'Insatisfacción con el servicio', 'Vacaciones / temporada', 'Sin respuesta (dejó de venir)', 'Otro'];
+export const REASONS = ['Cambio de domicilio', 'Motivos económicos', 'Horarios', 'Cambió de actividad o deporte', 'Lesión o salud', 'Insatisfacción con el servicio', 'Vacaciones / temporada', 'Sin respuesta (dejó de venir)', 'Otro'];
 const daysSince = (iso: string | null | undefined) => iso ? Math.max(0, Math.round((Date.parse(todayMx()) - Date.parse(iso.slice(0, 10))) / 864e5)) : null;
 
 function StudentCard({ s: s0, classes, enr, canNotes, canCfg, onClose, onChanged }:
