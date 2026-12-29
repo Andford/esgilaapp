@@ -31,7 +31,7 @@ export default function Billing() {
   const canCfg = can('billing', 'configure');
   const [co, setCo] = useCompany();
   const tabs: [string, string][] = [['tabla', 'Tabla de precios'], ['planes', 'Planes por disciplina']];
-  const settings: [string, string][] = [['reglas', 'Reglas de cobro, anualidad y formas de pago'], ...(can('billing', 'edit') ? [['importar-evo', 'Importar planes de EVO'] as [string, string]] : [])];
+  const settings: [string, string][] = [['reglas', 'Reglas de cobro, anualidad y formas de pago'], ...(can('billing', 'edit') ? [['importar-evo', 'Agregar alumnas a sus planes (EVO)'] as [string, string]] : [])];
   const [tab0, setTab] = usePersisted('cobranza.tab', 'planes'); const tab = ['tabla', 'planes', 'reglas', ...(can('billing', 'edit') ? ['importar-evo'] : [])].includes(tab0) ? tab0 : 'planes';
   return (
     <div className="space-y-4">

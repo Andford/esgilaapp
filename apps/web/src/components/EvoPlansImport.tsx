@@ -7,7 +7,7 @@ import { planFromEvo } from '@domain/evo-caja';
 // Importar los planes vigentes de las alumnas desde el reporte de EVO «Mensual recurrente - cobro manual».
 const field = 'rounded-lg border border-slate-200 px-2 py-1 text-sm';
 const money = (c: number) => formatMXN(Math.round(c));
-const NEW = '__new', SKIP = '';
+const SKIP = '';
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const ml = (ym: string) => `${MES[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -29,7 +29,7 @@ interface Choice { on: boolean; beca: boolean; special: boolean; replace: boolea
 
 export default function EvoPlansImport({ co }: { co: string }) {
   const [rep, setRep] = useState<EvoPlans | null>(null); const [files, setFiles] = useState(''); const [ctx, setCtx] = useState<Ctx | null>(null);
-  const [map, setMap] = useState<Record<string, string>>({});   // descripción → plan_id | NEW | '' (no importar)
+  const [map, setMap] = useState<Record<string, string>>({});   // descripción → plan_id o '' (no importar)
   const [ch, setCh] = useState<Record<string, Choice>>({}); const [view, setView] = useState<'todas' | 'revisar'>('revisar');
   const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false); const [done, setDone] = useState<string | null>(null); const [last, setLast] = useState<File[]>([]);
 
@@ -62,7 +62,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
       const m: Record<string, string> = {};
       for (const d of new Set(r.rows.map(x => x.description))) {
         const sv = saved[norm(d)]; const sg = matchPlan(d, plans);
-        m[d] = sv && plans.some(x => x.id === sv) ? sv : sg?.id ?? NEW;
+        m[d] = sv && plans.some(x => x.id === sv) ? sv : sg?.id ?? SKIP;
       }
       setRep(r); setCtx(c); setMap(m); setCh({}); setFiles(list.map(f => f.name).join(', '));
     } catch (e) { setMsg((e as Error).message); }
@@ -104,21 +104,9 @@ export default function EvoPlansImport({ co }: { co: string }) {
   async function run() {
     if (!ctx || !rep) return;
     setBusy(true); setMsg(null); setDone(null);
-    // 1) planes nuevos que hay que agregar al catálogo
-    const created: Record<string, string> = {}; const byKey: Record<string, string> = {};
-    for (const [d] of descs) {
-      if (map[d] !== NEW || !toImport.some(x => x.r.description === d)) continue;
-      const np = evoPlan(d); const k = norm(`${np.discipline}|${np.name}`);
-      if (byKey[k]) { created[d] = byKey[k]; continue; }   // «8 h Intermedio» y «8 h Intermedio Beca» son el mismo plan
-      const price = modePrice(descs.filter(([d2]) => norm(`${evoPlan(d2).discipline}|${evoPlan(d2).name}`) === k).flatMap(([, i]) => i.prices));
-      const r = await supabase.from('plans').insert({ company_id: co, discipline: np.discipline, name: np.name, hours_per_week: np.hours }).select('id').single();
-      if (r.error) { setBusy(false); return setMsg(`Plan "${d}": ${r.error.message}`); }
-      if (price) { const r2 = await supabase.from('plan_prices').insert({ plan_id: r.data.id, effective_month: `${rep.latestStart || toImport[0].m.slice(0, 7)}-01`, price_cents: price }); if (r2.error) { setBusy(false); return setMsg(`Precio de "${d}": ${r2.error.message}`); } }
-      created[d] = r.data.id; byKey[k] = r.data.id;
-    }
     // 2) los planes de las alumnas
     const payload = toImport.map(x => {
-      const pid = map[x.r.description] === NEW ? created[x.r.description] : x.pid;
+      const pid = x.pid;
       const planPrice = ctx.plans.find(p => p.id === pid)?.price_cents ?? null;
       return { evo_id: x.r.evoId, name: x.r.name, description: x.r.description, start_month: x.m, plan_id: pid, class_id: x.g?.class_id ?? null, weekdays: x.g?.weekdays ?? [],
         beca: x.c.beca, discount_cents: x.c.special && planPrice !== null && x.r.totalCents < planPrice ? planPrice - x.r.totalCents : 0, replace: x.c.replace && x.others.length > 0, create_student: !x.st };
@@ -131,7 +119,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
       c += d.created; s += d.skipped; n += d.students; rp += d.replaced; errs.push(...d.errors);
     }
     setBusy(false);
-    setDone(`Listo: ${c} planes asignados${n ? `, ${n} alumnas nuevas` : ''}${rp ? `, ${rp} planes anteriores terminados por cambio` : ''}${s ? `, ${s} ya los tenían` : ''}.` + (errs.length ? `\nNo se pudieron: ${errs.join(' · ')}` : ''));
+    setDone(`Listo: ${c} alumnas agregadas a su plan${n ? `, ${n} alumnas nuevas` : ''}${rp ? `, ${rp} planes anteriores terminados por cambio` : ''}${s ? `, ${s} ya los tenían` : ''}.` + (errs.length ? `\nNo se pudieron: ${errs.join(' · ')}` : ''));
     await read(last, true);   // se vuelve a leer: ahora salen como «Ya lo tiene»
   }
 
@@ -141,8 +129,8 @@ export default function EvoPlansImport({ co }: { co: string }) {
   return (
     <div className="space-y-4">
       <div className="rounded-2xl bg-white p-4 text-sm shadow-sm">
-        <p className="font-semibold">Importar los planes actuales de las alumnas desde EVO</p>
-        <p className="mt-1 text-slate-600">En EVO: reporte <b>Mensual recurrente - cobro manual</b> → descargar. Puedes subir varios meses: cuenta el más reciente de cada alumna. Antes de guardar verás qué se va a hacer con cada una; se puede volver a importar sin duplicar.</p>
+        <p className="font-semibold">Agregar las alumnas a sus planes (desde EVO)</p>
+        <p className="mt-1 text-slate-600">En EVO: reporte <b>Mensual recurrente - cobro manual</b> → descargar. Puedes subir varios meses: cuenta el más reciente de cada alumna. No se crean planes: cada alumna se agrega a un plan que ya existe en la app, como en una lista. Antes de guardar verás qué se va a hacer con cada una; se puede volver a importar sin duplicar.</p>
         <input className="mt-2" type="file" multiple accept=".xls,.xlsx,.html,.csv" disabled={busy} onChange={e => e.target.files?.length && read([...e.target.files])} />
         {files && <p className="mt-1 text-xs text-slate-500">{files}</p>}
       </div>
@@ -155,11 +143,11 @@ export default function EvoPlansImport({ co }: { co: string }) {
             <div key={l} className="rounded-xl bg-white p-3 shadow-sm"><p className="text-xs text-slate-500">{l}</p><p className="text-xl font-semibold">{v}</p></div>)}
         </div>
         <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
-          <p className="px-4 pt-3 text-sm font-semibold">1. ¿Qué plan de la app es cada uno de EVO?</p>
+          <p className="px-4 pt-3 text-sm font-semibold">1. ¿A qué plan de la app van las alumnas de cada uno de EVO?</p><p className="px-4 text-xs text-slate-500">Solo se sugiere cuando coinciden disciplina y horas. Si el plan todavía no existe, créalo primero en «Planes por disciplina» y vuelve a subir el archivo; mientras, esas alumnas no se importan.</p>
           <table className="mt-2 w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">En EVO</th><th className="px-3 py-2 text-right">Alumnas</th><th className="px-3 py-2">Plan de la app</th><th className="px-3 py-2 text-right">Precio EVO más común</th></tr></thead>
             <tbody>{descs.map(([d, info]) => <tr key={d} className="border-t"><td className="px-3 py-1.5">{d}</td><td className="px-3 py-1.5 text-right">{info.n}</td>
-              <td className="px-3 py-1.5"><select className={`${field} w-full ${map[d] === NEW ? 'border-green-400 bg-green-50' : !map[d] ? 'border-red-300 bg-red-50' : ''}`} value={map[d] ?? ''} onChange={e => setMap({ ...map, [d]: e.target.value })}>
-                <option value={NEW}>➕ Agregar plan: {evoPlan(d).discipline} · {evoPlan(d).name}</option><option value={SKIP}>— no importar —</option>
+              <td className="px-3 py-1.5"><select className={`${field} w-full ${!map[d] ? 'border-amber-300 bg-amber-50' : ''}`} value={map[d] ?? ''} onChange={e => setMap({ ...map, [d]: e.target.value })}>
+                <option value={SKIP}>— elige el plan (o no importar) —</option>
                 {ctx.plans.filter(p => p.kind !== 'familiar').sort((a, b) => a.discipline.localeCompare(b.discipline) || (a.hours_per_week ?? 0) - (b.hours_per_week ?? 0)).map(p =>
                   <option key={p.id} value={p.id}>{p.discipline} · {p.name}{p.price_cents != null ? ` · ${money(p.price_cents)}` : ''}{p.is_active ? '' : ' (inactivo)'}</option>)}</select></td>
               <td className="px-3 py-1.5 text-right">{money(modePrice(info.prices))}</td></tr>)}</tbody></table>
@@ -178,7 +166,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
                 {x.st?.withdrawn_on && <span className="block text-xs text-amber-700">Dada de baja en la app el {x.st.withdrawn_on}</span>}</td>
               <td className="px-2 py-1.5 text-xs">{x.r.description}</td>
               <td className="px-2 py-1.5 text-xs">{ml(x.m.slice(0, 7))}</td>
-              <td className="px-2 py-1.5 text-xs">{x.plan ? `${x.plan.discipline} · ${x.plan.name}` : map[x.r.description] === NEW ? '➕ plan nuevo' : '—'}
+              <td className="px-2 py-1.5 text-xs">{x.plan ? `${x.plan.discipline} · ${x.plan.name}` : 'sin plan elegido'}
                 <span className={`block ${x.g ? 'text-slate-500' : 'text-amber-700'}`}>{x.g ? `${x.g.class_groups?.activity ?? 'grupo'} · días ${x.g.weekdays.map(d => 'DLMMJVS'[d]).join('')}` : 'sin grupo (se asigna después)'}</span>
                 {x.others.length > 0 && <span className="block text-amber-700">Tiene en la app: {x.others.map(o => planName(o.plan_id)).join(', ')}</span>}</td>
               <td className="px-2 py-1.5 text-right text-xs">{money(x.r.totalCents)}<span className={`block ${pdTxt[x.pd][1]}`}>{x.plan ? `${pdTxt[x.pd][0]}${x.pd === 'distinto' && x.plan.price_cents != null ? ` (plan ${money(x.plan.price_cents)})` : ''}` : ''}</span></td>
@@ -190,7 +178,7 @@ export default function EvoPlansImport({ co }: { co: string }) {
             </tr>)}
               {!shown.length && <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-400">Nada que revisar: todo coincide. Cambia a «Todas» para verlas.</td></tr>}</tbody></table></div>
           <div className="flex flex-wrap items-center gap-3 border-t p-4">
-            <button className="rounded-xl bg-brand px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy || !toImport.length} onClick={run}>Importar {toImport.length} planes</button>
+            <button className="rounded-xl bg-brand px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy || !toImport.length} onClick={run}>Agregar {toImport.length} alumnas a sus planes</button>
             <p className="flex-1 text-xs text-slate-500">Cada plan empieza el mes en que inicia su periodo en EVO. El grupo y los días salen de la lista de alumnas de EVO que ya importaste. «Precio especial» registra la diferencia como descuento fijo; el pronto pago no hace falta, la app lo calcula sola.
               El adeudo de EVO es solo informativo: en la app lo que deben sale de los planes menos los pagos (importa también el historial de caja de EVO para que cuadre).</p>
           </div>
